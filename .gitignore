@@ -1,0 +1,52 @@
+# IR-MB // RED PROTOCOL
+
+# Release outputs
+/dist/
+/build/
+*.tar.gz
+*.zip
+*.sha256
+
+# Local files
+/local-review/
+/backups/
+/private/
+/RELEASE_NOTES.md
+
+# Development scripts
+/export_*.py
+/prepare_*.py
+/repair_*.py
+/patch_*.py
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Temporary files
+*.bak
+*.old
+*.orig
+*.tmp
+*.log
+*.swp
+*.swo
+*~
+.directory
+
+# Editors
+.vscode/
+.idea/
+
+# Sensitive configuration
+.env
+.env.*
+*.pem
+*.key
+credentials*
+secrets/
+
+# Raw screenshots
+/screenshots/raw/
