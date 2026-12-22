@@ -57,6 +57,16 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def get_config_home():
+
+    value = os.environ.get("XDG_CONFIG_HOME")
+
+    if value and Path(value).is_absolute():
+        return Path(value)
+
+    return HOME / ".config"
+
+
 def get_data_home():
 
     value = os.environ.get("XDG_DATA_HOME")
@@ -75,6 +85,21 @@ def get_state_home():
         return Path(value)
 
     return HOME / ".local/state"
+
+
+def panel_presets(config_home):
+
+    source_root = ROOT / "panel-colorizer"
+    target_root = config_home / "panel-colorizer/presets"
+
+    if not source_root.is_dir() or source_root.is_symlink():
+        return []
+
+    return [
+        (preset, target_root / preset.name)
+        for preset in sorted(source_root.iterdir())
+        if preset.is_dir() and not preset.is_symlink()
+    ]
 
 
 def components(data_home):
@@ -102,7 +127,8 @@ def check_dependencies():
     section("SYSTEM INFORMATION")
 
     print(f"Python: {sys.version.split()[0]}")
-    print(f"Data directory: {get_data_home()}")
+    print(f"Config directory: {get_config_home()}")
+    print(f"Data directory:   {get_data_home()}")
 
     section("SYSTEM TOOLS")
 
@@ -264,19 +290,19 @@ def copy_verified(source, target):
     success(f"Verified: {target.name}")
 
 
-def check_target(target, data_home):
+def check_target(target, root_dir):
 
-    base = data_home.resolve()
+    base = root_dir.resolve()
 
     if target.is_symlink():
         fail(f"Unexpected target symlink: {target}")
 
     if not target.parent.resolve().is_relative_to(base):
-        fail(f"Target outside data directory: {target}")
+        fail(f"Target outside allowed directory: {target}")
 
     current = target.parent
 
-    while current != data_home:
+    while current != root_dir:
 
         if current.is_symlink():
             fail(f"Unexpected directory symlink: {current}")
@@ -329,12 +355,15 @@ def backup_components(data_home, state_home):
     print("Desktop configuration files are not changed.")
 
 
-def install(selected, data_home, dry_run=False):
+def install(selected, data_home, dry_run=False, config_home=None):
+
+    if config_home is None:
+        config_home = get_config_home()
 
     available = components(data_home)
 
     names = (
-        ("colors", "style", "global")
+        ("colors", "style", "global", "presets")
         if selected == "all"
         else (selected,)
     )
@@ -344,6 +373,33 @@ def install(selected, data_home, dry_run=False):
     plan = []
 
     for name in names:
+
+        if name == "presets":
+
+            presets = panel_presets(config_home)
+
+            if not presets:
+                warning("No Panel Colorizer presets found.")
+                continue
+
+            for source, target in presets:
+
+                check_target(target, config_home)
+                validate_source(source)
+
+                print(f"Component: preset ({source.name})")
+                print(f"Source:    {source}")
+                print(f"Target:    {target}")
+
+                if target.exists():
+                    warning("Already installed — will not overwrite.")
+                else:
+                    success("Available for installation.")
+                    plan.append((source, target, config_home))
+
+                print()
+
+            continue
 
         source, target = available[name]
 
@@ -370,7 +426,7 @@ def install(selected, data_home, dry_run=False):
             warning("Already installed — will not overwrite.")
         else:
             success("Available for installation.")
-            plan.append((source, target))
+            plan.append((source, target, data_home))
 
         print()
 
@@ -384,7 +440,7 @@ def install(selected, data_home, dry_run=False):
 
     section("INSTALLING")
 
-    for source, target in plan:
+    for source, target, allowed_root in plan:
 
         target.parent.mkdir(
             parents=True,
@@ -400,7 +456,7 @@ def install(selected, data_home, dry_run=False):
 
             copy_verified(source, staged)
 
-            check_target(target, data_home)
+            check_target(target, allowed_root)
 
             if target.exists() or target.is_symlink():
                 fail(f"Target appeared during installation: {target}")
@@ -431,10 +487,11 @@ def test_installation():
 
         sandbox = Path(temporary)
 
+        config_home = sandbox / "config"
         data_home = sandbox / "share"
         state_home = sandbox / "state"
 
-        install("all", data_home)
+        install("all", data_home, config_home=config_home)
 
         section("VERIFYING TEST INSTALLATION")
 
@@ -450,11 +507,21 @@ def test_installation():
 
             success(f"{name}: identical")
 
+        for source, target in panel_presets(config_home):
+
+            if not target.exists():
+                fail(f"Missing test preset: {source.name}")
+
+            if inventory(source) != inventory(target):
+                fail(f"Test preset verification failed: {source.name}")
+
+            success(f"preset ({source.name}): identical")
+
         backup_components(data_home, state_home)
 
         section("TESTING EXISTING INSTALLATION PROTECTION")
 
-        install("all", data_home)
+        install("all", data_home, config_home=config_home)
 
         for name, pair in components(data_home).items():
 
@@ -462,6 +529,11 @@ def test_installation():
 
             if inventory(source) != inventory(target):
                 fail(f"Existing component changed: {name}")
+
+        for source, target in panel_presets(config_home):
+
+            if inventory(source) != inventory(target):
+                fail(f"Existing preset changed: {source.name}")
 
         success("Existing installation protection verified.")
 
@@ -504,6 +576,7 @@ def main():
             "colors",
             "style",
             "global",
+            "presets",
         ),
         default="all",
     )
@@ -542,6 +615,7 @@ def main():
             args.component,
             get_data_home(),
             dry_run=args.dry_run,
+            config_home=get_config_home(),
         )
 
 
